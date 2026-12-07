@@ -205,8 +205,8 @@ main (int argc, char **argv)
 			result = np_net_ssl_init_with_hostname(sd, (use_sni ? server_address : NULL));
 			if (result != STATE_OK) {
 				printf (_("CRITICAL - Cannot create SSL context.\n"));
-				close(sd);
 				np_net_ssl_cleanup();
+				close(sd);
 				return STATE_CRITICAL;
 			} else {
 				ssl_established = 1;
@@ -277,8 +277,8 @@ main (int argc, char **argv)
 		  result = np_net_ssl_init_with_hostname(sd, (use_sni ? server_address : NULL));
 		  if(result != STATE_OK) {
 		    printf (_("CRITICAL - Cannot create SSL context.\n"));
-		    close(sd);
 		    np_net_ssl_cleanup();
+		    close(sd);
 		    return STATE_CRITICAL;
 		  } else {
 			ssl_established = 1;
@@ -447,6 +447,9 @@ main (int argc, char **argv)
 		smtp_quit();
 
 		/* finally close the connection */
+#ifdef HAVE_SSL
+		np_net_ssl_cleanup();
+#endif
 		close (sd);
 	}
 
@@ -833,10 +836,10 @@ int
 my_close (void)
 {
 	int result;
-	result = close(sd);
 #ifdef HAVE_SSL
 	np_net_ssl_cleanup();
 #endif
+	result = close(sd);
 	return result;
 }
 

@@ -1089,10 +1089,10 @@ check_http (void)
             result = np_net_ssl_check_cert(days_till_exp_warn, days_till_exp_crit);
             if (continue_after_check_cert == FALSE) {
 
+                np_net_ssl_cleanup();
                 if (sd) {
                     close(sd);
                 }
-                np_net_ssl_cleanup();
                 return result;
             }
         }
@@ -1269,10 +1269,10 @@ check_http (void)
         die (STATE_CRITICAL, _("HTTP CRITICAL - No data received from host\n"));
 
     /* close the connection */
-    if (sd) close(sd);
 #ifdef HAVE_SSL
     np_net_ssl_cleanup();
 #endif
+    if (sd) close(sd);
 
     /* Save check time */
     microsec = deltime (tv);
