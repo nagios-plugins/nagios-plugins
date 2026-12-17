@@ -47,7 +47,9 @@ const char *email = "devel@nagios-plugins.org";
 #define sockaddr_dl sockaddr_ll
 #endif
 
-#if defined(HAVE_LIBFREERADIUS_CLIENT)
+#if defined(HAVE_LIBRADCLI)
+#include <radcli/radcli.h>
+#elif defined(HAVE_LIBFREERADIUS_CLIENT)
 #include <freeradius-client.h>
 #elif defined(HAVE_LIBRADIUSCLIENT_NG)
 #include <radiusclient-ng.h>
@@ -59,36 +61,47 @@ int process_arguments (int, char **);
 void print_help (void);
 void print_usage (void);
 char *get_ether_addr(uint32_t client_id);
+uint32_t get_nas_ipaddress(const char *nasip);
 
-#if defined(HAVE_LIBFREERADIUS_CLIENT) || defined(HAVE_LIBRADIUSCLIENT_NG)
+#if defined(HAVE_LIBRADCLI) || defined(HAVE_LIBFREERADIUS_CLIENT) || defined(HAVE_LIBRADIUSCLIENT_NG)
 #define my_rc_conf_str(a) rc_conf_str(rch,a)
+#if defined(HAVE_LIBRADCLI)
+#define my_rc_send_server(a,b) rc_send_server(rch,a,b,AUTH)
+#elif defined(HAVE_RC_SEND_SERVER_FLAGS)
+#define my_rc_send_server(a,b) rc_send_server(rch,a,b,0)
+#else
 #define my_rc_send_server(a,b) rc_send_server(rch,a,b)
-#ifdef HAVE_LIBFREERADIUS_CLIENT
+#endif
+#if defined(HAVE_LIBRADCLI) || defined(HAVE_LIBFREERADIUS_CLIENT)
 #define my_rc_buildreq(a,b,c,d,e,f) rc_buildreq(rch,a,b,c,d,(a)->secret,e,f)
 #else
 #define my_rc_buildreq(a,b,c,d,e,f) rc_buildreq(rch,a,b,c,d,e,f)
 #endif
-#define my_rc_own_ipaddress() rc_own_ipaddress(rch)
 #define my_rc_avpair_add(a,b,c,d) rc_avpair_add(rch,a,b,c,-1,d)
 #define my_rc_read_dictionary(a) rc_read_dictionary(rch, a)
 #else
 #define my_rc_conf_str(a) rc_conf_str(a)
 #define my_rc_send_server(a,b) rc_send_server(a, b)
 #define my_rc_buildreq(a,b,c,d,e,f) rc_buildreq(a,b,c,d,e,f)
-#define my_rc_own_ipaddress() rc_own_ipaddress()
 #define my_rc_avpair_add(a,b,c,d) rc_avpair_add(a, b, c, d)
 #define my_rc_read_dictionary(a) rc_read_dictionary(a)
 #endif
 
 /* REJECT_RC is only defined in some version of radiusclient. It has
- * been reported from radiusclient-ng 0.5.6 on FreeBSD 7.2-RELEASE */
-#ifndef REJECT_RC
+ * been reported from radiusclient-ng 0.5.6 on FreeBSD 7.2-RELEASE.
+ * radcli has it as an enum value, not a macro, so leave it alone there. */
+#if !defined(REJECT_RC) && !defined(HAVE_LIBRADCLI)
 #define REJECT_RC BADRESP_RC
+#endif
+
+/* radcli 2.0 renamed BUFFER_LEN to RC_BUFFER_LEN */
+#if !defined(BUFFER_LEN) && defined(RC_BUFFER_LEN)
+#define BUFFER_LEN RC_BUFFER_LEN
 #endif
 
 int my_rc_read_config(char *);
 
-#if defined(HAVE_LIBFREERADIUS_CLIENT) || defined(HAVE_LIBRADIUSCLIENT_NG)
+#if defined(HAVE_LIBRADCLI) || defined(HAVE_LIBFREERADIUS_CLIENT) || defined(HAVE_LIBRADIUSCLIENT_NG)
 rc_handle *rch = NULL;
 #endif
 
@@ -103,7 +116,6 @@ char *config_file = NULL;
 unsigned short port = PW_AUTH_UDP_PORT;
 int retries = 1;
 int verbose = FALSE;
-ENV *env = NULL;
 
 /******************************************************************************
 
@@ -199,14 +211,10 @@ main (int argc, char **argv)
 			die (STATE_UNKNOWN, _("Invalid NAS-Identifier\n"));
 	}
 
-	if (nasipaddress != NULL) {
-		if (rc_good_ipaddr (nasipaddress))
+	if ((client_id = get_nas_ipaddress (nasipaddress)) == 0) {
+		if (nasipaddress != NULL)
 			die (STATE_UNKNOWN, _("Invalid NAS-IP-Address\n"));
-		if ((client_id = rc_get_ipaddr(nasipaddress)) == 0)
-			die (STATE_UNKNOWN, _("Invalid NAS-IP-Address\n"));
-	} else {
-		if ((client_id = my_rc_own_ipaddress ()) == 0)
-			die (STATE_UNKNOWN, _("Can't find local IP for NAS-IP-Address\n"));
+		die (STATE_UNKNOWN, _("Can't find local IP for NAS-IP-Address\n"));
 	}
 	if (my_rc_avpair_add (&(data.send_pairs), PW_NAS_IP_ADDRESS, &client_id, 0) == NULL)
 		die (STATE_UNKNOWN, _("Invalid NAS-IP-Address\n"));
@@ -424,12 +432,53 @@ print_usage (void)
 
 int my_rc_read_config(char * a)
 {
-#if defined(HAVE_LIBFREERADIUS_CLIENT) || defined(HAVE_LIBRADIUSCLIENT_NG)
+#if defined(HAVE_LIBRADCLI) || defined(HAVE_LIBFREERADIUS_CLIENT) || defined(HAVE_LIBRADIUSCLIENT_NG)
 	rch = rc_read_config(a);
 	return (rch == NULL) ? 1 : 0;
 #else
 	return rc_read_config(a);
 #endif
+}
+
+/* Return the NAS-IP-Address in host byte order, or 0 on failure: the IPv4
+ * address given with -N, or else the address of "bindaddr" from the
+ * configuration file or of the local host name. This is what the
+ * rc_get_ipaddr() and rc_own_ipaddress() library functions did; radcli and
+ * freeradius-client 1.1.8 no longer provide them. */
+uint32_t get_nas_ipaddress(const char *nasip)
+{
+	struct in_addr addr;
+	struct addrinfo hints, *res;
+	char hostname[256];
+	char *bindaddr;
+	uint32_t ipaddr;
+
+	if (nasip != NULL) {
+		if (inet_pton(AF_INET, nasip, &addr) != 1)
+			return 0;
+		return ntohl(addr.s_addr);
+	}
+
+#if defined(HAVE_LIBRADCLI) || defined(HAVE_LIBFREERADIUS_CLIENT) || defined(HAVE_LIBRADIUSCLIENT_NG)
+	bindaddr = my_rc_conf_str("bindaddr");
+#else
+	bindaddr = NULL;
+#endif
+	if (bindaddr != NULL && strcmp(bindaddr, "*") != 0) {
+		strncpy(hostname, bindaddr, sizeof(hostname) - 1);
+		hostname[sizeof(hostname) - 1] = '\0';
+	} else if (gethostname(hostname, sizeof(hostname)) != 0) {
+		return 0;
+	}
+	hostname[sizeof(hostname) - 1] = '\0';
+
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_INET;
+	if (getaddrinfo(hostname, NULL, &hints, &res) != 0)
+		return 0;
+	ipaddr = ntohl(((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr);
+	freeaddrinfo(res);
+	return ipaddr;
 }
 
 char *get_ether_addr(uint32_t client_id)

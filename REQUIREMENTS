@@ -50,7 +50,12 @@ check_dbi:
 	  http://libdbi.sourceforge.net/
 
 check_radius:
-	- Requires the FreeRADIUS Client library available from:
+	- Requires the radcli library available from:
+	  https://github.com/radcli/radcli
+	  radcli 1.5.0 and later send and check the Message-Authenticator
+	  attribute (BlastRADIUS, CVE-2024-3596), which current RADIUS servers
+	  such as FreeRADIUS 3.2 require; older client libraries are rejected.
+	- The FreeRADIUS Client library (1.1.7 or 1.1.8) can also be used:
 	  http://freeradius.org/freeradius-client/
 	- As an alternative, the radiusclient-ng library may be used:
  	  http://sourceforge.net/projects/radiusclient-ng.berlios/
