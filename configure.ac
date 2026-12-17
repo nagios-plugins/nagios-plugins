@@ -281,11 +281,24 @@ AC_ARG_WITH([radius], [AS_HELP_STRING([--without-radius], [Skips the radius plug
 dnl Check for radius libraries
 AS_IF([test "x$with_radius" != "xno"], [
   _SAVEDLIBS="$LIBS"
+  AC_CHECK_LIB(radcli,rc_read_config)
+  if test "$ac_cv_lib_radcli_rc_read_config" = "yes"; then
+    EXTRAS="$EXTRAS check_radius\$(EXEEXT)"
+    RADIUSLIBS="-lradcli"
+    AC_SUBST(RADIUSLIBS)
+  else
   AC_CHECK_LIB(freeradius-client,rc_read_config)
   if test "$ac_cv_lib_freeradius_client_rc_read_config" = "yes"; then
     EXTRAS="$EXTRAS check_radius\$(EXEEXT)"
     RADIUSLIBS="-lfreeradius-client"
     AC_SUBST(RADIUSLIBS)
+    dnl freeradius-client 1.1.8 added a flags argument to rc_send_server()
+    AC_MSG_CHECKING([whether rc_send_server() takes a flags argument])
+    AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#include <freeradius-client.h>]],
+      [[return rc_send_server(NULL, NULL, NULL, 0);]])],
+      [AC_MSG_RESULT([yes])
+       AC_DEFINE(HAVE_RC_SEND_SERVER_FLAGS, 1, [Define if rc_send_server() takes a flags argument])],
+      [AC_MSG_RESULT([no])])
   else
     AC_CHECK_LIB(radiusclient-ng,rc_read_config)
     if test "$ac_cv_lib_radiusclient_ng_rc_read_config" = "yes"; then
@@ -303,6 +316,7 @@ AS_IF([test "x$with_radius" != "xno"], [
         AC_MSG_WARN([install radius libs to compile this plugin (see REQUIREMENTS).])
       fi
     fi
+  fi
   fi
   LIBS="$_SAVEDLIBS"
 ])
